@@ -1,0 +1,307 @@
+name: Build MeriTV All-in-One
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-android-and-tv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Scaffold TiviMate-style assets and Android/TV projects
+        run: |
+          set -e
+          mkdir -p src/assets
+          cat << 'EOF' > src/assets/index.html
+          <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>MeriTV</title>
+          <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+          <style>
+            :root{--bg:#0d0f12;--panel:#16191f;--accent:#e5e7eb;--muted:#9ca3af;--line:#262b34}
+            *{box-sizing:border-box;user-select:none}
+            body{margin:0;background:var(--bg);color:var(--accent);font-family:system-ui,Segoe UI,sans-serif;overflow:hidden}
+            body[data-font="sm"]{font-size:11px} body[data-font="md"]{font-size:13px} body[data-font="lg"]{font-size:16px}
+            .stage{position:relative;width:100vw;height:100vh;background:#000}
+            video{width:100%;height:100%;object-fit:contain;background:#000}
+            .topbar{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:linear-gradient(to bottom,rgba(0,0,0,.78),transparent);z-index:20}
+            .btn{background:rgba(22,25,31,.92);color:#fff;border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer}
+            .btn:focus,.btn.active{outline:2px solid #38bdf8}
+            .drawer{position:fixed;top:48px;left:12px;width:320px;max-height:74vh;background:rgba(17,20,26,.96);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;z-index:25;display:none}
+            .drawer.open{display:block}
+            .ch{display:flex;justify-content:space-between;width:100%;text-align:left;padding:7px 9px;margin:3px 0;background:#1d222b;color:#fff;border:0;border-radius:5px;cursor:pointer}
+            .ch.active,.ch:focus{background:#2c3545;outline:2px solid #38bdf8}
+            .bar{position:fixed;left:0;right:0;bottom:0;background:rgba(12,14,18,.9);border-top:1px solid rgba(255,255,255,.14);padding:8px 10px;z-index:30;transform:translateY(100%);transition:transform .18s ease}
+            .bar.open{transform:translateY(0)}
+            .bar-row{display:flex;gap:12px;overflow-x:auto;align-items:center;justify-content:space-between}
+            .tool{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:68px;background:transparent;color:#e5e7eb;border:0;cursor:pointer;padding:4px;border-radius:6px}
+            .tool:focus{outline:2px solid #38bdf8}
+            .modal{position:fixed;inset:0;background:rgba(0,0,0,.78);display:none;align-items:center;justify-content:center;z-index:40}
+            .modal.open{display:flex}
+            .panel{display:grid;grid-template-columns:210px 1fr 110px;width:min(860px,94vw);height:min(460px,84vh);background:#16191f;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+            .p-left{background:#12151a;padding:24px;border-right:1px solid var(--line)}
+            .p-mid{padding:18px;overflow:auto}
+            .p-right{padding:18px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
+            .field{width:100%;padding:8px;margin:6px 0 12px;background:#0f1217;color:#fff;border:1px solid var(--line);border-radius:5px}
+            .meta{position:fixed;top:50px;right:14px;background:rgba(0,0,0,.72);padding:4px 8px;border-radius:4px;font-size:.85em;color:#d1d5db}
+          </style></head><body data-font="md">
+          <div class="stage" id="stage">
+            <div class="topbar">
+              <div style="display:flex;gap:8px;align-items:center">
+                <button class="btn" onclick="MTV.toggleDrawer()">Channels</button>
+                <button class="btn" onclick="MTV.openPlaylistModal()">+ Playlist</button>
+                <button class="btn" onclick="MTV.toggleBar()">Menu</button>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <button class="btn" onclick="MTV.setFont('sm')">A-</button>
+                <button class="btn" onclick="MTV.setFont('md')">A</button>
+                <button class="btn" onclick="MTV.setFont('lg')">A+</button>
+                <button class="btn" style="border-color:#7f1d1d;color:#fca5a5" onclick="MTV.exitApp()">Exit</button>
+              </div>
+            </div>
+            <div class="meta" id="meta">Ready</div>
+            <video id="player" autoplay playsinline></video>
+            <div class="drawer" id="drawer">
+              <input class="field" id="search" placeholder="Search channel..." oninput="MTV.renderList()">
+              <div id="list"></div>
+            </div>
+            <div class="bar" id="bar">
+              <div class="bar-row">
+                <button class="tool" onclick="MTV.toggleDrawer()"><span>≡</span><span>Channel list</span></button>
+                <button class="tool" onclick="MTV.toggleMute()"><span>♪</span><span id="audioLbl">Stereo</span></button>
+                <button class="tool" onclick="MTV.cycleFit()"><span>⤢</span><span id="fitLbl">contain</span></button>
+                <button class="tool" onclick="MTV.toggleFav()"><span>★</span><span>Favorites</span></button>
+                <button class="tool" onclick="MTV.retry()"><span>↻</span><span>Retry</span></button>
+                <button class="tool" onclick="MTV.openPlaylistModal()"><span>+</span><span>Playlist</span></button>
+                <button class="tool" onclick="MTV.exitApp()"><span>⏻</span><span>Exit</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="modal" id="modal">
+            <div class="panel">
+              <div class="p-left"><h2 style="margin:0">Playlist type</h2><p style="color:var(--muted)">M3U, Xtream या Stalker</p></div>
+              <div class="p-mid" id="modalBody">
+                <button class="ch" onclick="MTV.showForm('m3u')">M3U playlist</button>
+                <button class="ch" onclick="MTV.showForm('xtream')">Xtream Codes</button>
+                <button class="ch" onclick="MTV.showForm('stalker')">Stalker Portal</button>
+              </div>
+              <div class="p-right">
+                <button class="btn" onclick="MTV.closeModal()">Cancel</button>
+              </div>
+            </div>
+          </div>
+          <script src="app.js"></script></body></html>
+          EOF
+
+          cat << 'EOF' > src/assets/app.js
+          const MTV={
+            channels:[],favs:JSON.parse(localStorage.getItem("mtv_favs")||"[]"),
+            idx:-1,retries:0,fitIdx:0,fits:["contain","cover","fill"],pressTimer:null,hls:null,
+            init(){
+              document.body.dataset.font=localStorage.getItem("mtv_font")||"md";
+              this.channels=JSON.parse(localStorage.getItem("mtv_ch")||"[]");
+              this.renderList();
+              const stage=document.getElementById("stage");
+              stage.addEventListener("contextmenu",e=>{e.preventDefault();this.toggleBar(true);});
+              stage.addEventListener("touchstart",()=>{this.pressTimer=setTimeout(()=>this.toggleBar(true),550);},{passive:true});
+              stage.addEventListener("touchend",()=>clearTimeout(this.pressTimer));
+              stage.addEventListener("touchmove",()=>clearTimeout(this.pressTimer));
+              document.addEventListener("keydown",e=>{
+                if(e.key==="ArrowDown"&&this.channels.length)this.play((this.idx+1)%this.channels.length);
+                if(e.key==="ArrowUp"&&this.channels.length)this.play((this.idx-1+this.channels.length)%this.channels.length);
+                if(e.key==="m"||e.key==="M"||e.key==="ContextMenu")this.toggleBar();
+                if(e.key==="Escape")this.closeAll();
+              });
+            },
+            setFont(s){localStorage.setItem("mtv_font",s);document.body.dataset.font=s;},
+            toggleDrawer(){document.getElementById("drawer").classList.toggle("open");},
+            toggleBar(forceOpen){const b=document.getElementById("bar");if(forceOpen)b.classList.add("open");else b.classList.toggle("open");},
+            closeAll(){document.getElementById("drawer").classList.remove("open");document.getElementById("bar").classList.remove("open");this.closeModal();},
+            openPlaylistModal(){document.getElementById("modal").classList.add("open");},
+            closeModal(){document.getElementById("modal").classList.remove("open");},
+            showForm(type){
+              const mb=document.getElementById("modalBody");
+              if(type==="m3u"){
+                mb.innerHTML=`<h3>M3U playlist</h3><input id="mUrl" class="field" placeholder="http://.../playlist.m3u"><button class="btn" onclick="MTV.saveM3U()">Save & Load</button>`;
+              }else if(type==="xtream"){
+                mb.innerHTML=`<h3>Xtream Codes</h3><input id="xSrv" class="field" placeholder="Server URL"><input id="xUser" class="field" placeholder="Username"><input id="xPass" class="field" placeholder="Password"><button class="btn" onclick="MTV.saveXtream()">Save</button>`;
+              }else{
+                const saved=JSON.parse(localStorage.getItem("mtv_stalker")||"{}");
+                mb.innerHTML=`<h3>Stalker Portal</h3>
+                  <input id="sSrv" class="field" placeholder="Server address" value="${saved.srv||""}">
+                  <input id="sMac" class="field" placeholder="MAC address (00:1a:79:04:8d:4a)" value="${saved.mac||""}">
+                  <input id="sDev1" class="field" placeholder="Device ID (optional)" value="${saved.dev1||""}">
+                  <input id="sDev2" class="field" placeholder="Device ID 2 (optional)" value="${saved.dev2||""}">
+                  <input id="sSer" class="field" placeholder="Serial number (optional)" value="${saved.ser||""}">
+                  <label><input id="sTv" type="checkbox" ${saved.tv!==false?"checked":""}> Include TV channels</label><br>
+                  <label><input id="sVod" type="checkbox" ${saved.vod!==false?"checked":""}> Include movies and shows</label><br><br>
+                  <button class="btn" onclick="MTV.saveStalker()">Save Portal</button>`;
+              }
+            },
+            async saveM3U(){
+              const u=document.getElementById("mUrl").value.trim();if(!u)return;
+              const txt=await(await fetch(u)).text();
+              const out=[];let name="";
+              for(const l of txt.split(/\r?\n/)){
+                if(l.startsWith("#EXTINF:"))name=l.split(",").pop().trim();
+                else if(l.trim()&&!l.startsWith("#")){out.push({id:out.length+1,name:name||"Ch "+(out.length+1),url:l.trim()});name="";}
+              }
+              this.channels=out;localStorage.setItem("mtv_ch",JSON.stringify(out));
+              this.renderList();this.closeModal();if(out.length)this.play(0);
+            },
+            saveXtream(){
+              localStorage.setItem("mtv_xtream",JSON.stringify({srv:xSrv.value,u:xUser.value,p:xPass.value}));
+              this.closeModal();
+            },
+            saveStalker(){
+              localStorage.setItem("mtv_stalker",JSON.stringify({srv:sSrv.value,mac:sMac.value,dev1:sDev1.value,dev2:sDev2.value,ser:sSer.value,tv:sTv.checked,vod:sVod.checked}));
+              this.closeModal();
+            },
+            play(i){
+              const ch=this.channels[i];if(!ch)return;this.idx=i;this.retries=0;
+              const v=document.getElementById("player");
+              if(this.hls){this.hls.destroy();this.hls=null;}
+              if(ch.url.includes(".m3u8")&&window.Hls&&Hls.isSupported()){
+                this.hls=new Hls();this.hls.loadSource(ch.url);this.hls.attachMedia(v);
+                this.hls.on(Hls.Events.MANIFEST_PARSED,()=>v.play().catch(()=>this.retry()));
+                this.hls.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal)this.retry();});
+              }else{
+                v.src=ch.url;v.play().catch(()=>this.retry());v.onerror=()=>this.retry();
+              }
+              document.getElementById("meta").textContent=`${i+1}. ${ch.name}`;this.renderList();
+            },
+            retry(){if(this.retries>=5)return;this.retries++;setTimeout(()=>this.play(this.idx),1200*this.retries);},
+            toggleMute(){const v=document.getElementById("player");v.muted=!v.muted;document.getElementById("audioLbl").textContent=v.muted?"Muted":"Stereo";},
+            cycleFit(){this.fitIdx=(this.fitIdx+1)%this.fits.length;const f=this.fits[this.fitIdx];document.getElementById("player").style.objectFit=f;document.getElementById("fitLbl").textContent=f;},
+            toggleFav(){const ch=this.channels[this.idx];if(!ch)return;const s=new Set(this.favs);s.has(ch.id)?s.delete(ch.id):s.add(ch.id);this.favs=[...s];localStorage.setItem("mtv_favs",JSON.stringify(this.favs));this.renderList();},
+            renderList(){
+              const q=(document.getElementById("search")?.value||"").toLowerCase();
+              const el=document.getElementById("list");if(!el)return;
+              el.innerHTML=this.channels.map((c,i)=>({c,i})).filter(({c})=>c.name.toLowerCase().includes(q))
+                .map(({c,i})=>`<button class="ch ${i===this.idx?'active':''}" onclick="MTV.play(${i})"><span>${i+1}. ${c.name}</span><span>${this.favs.includes(c.id)?'★':''}</span></button>`).join("");
+            },
+            exitApp(){
+              if(window.AndroidBridge&&window.AndroidBridge.exitApp){window.AndroidBridge.exitApp();return;}
+              if(window.pywebview&&window.pywebview.api&&window.pywebview.api.exit_app){window.pywebview.api.exit_app();return;}
+              window.close();
+            }
+          };
+          window.addEventListener("DOMContentLoaded",()=>MTV.init());
+          EOF
+
+          for flavor in mobile tv; do
+            mkdir -p "$flavor/app/src/main/java/com/meritv/$flavor" "$flavor/app/src/main/res/drawable" "$flavor/app/src/main/assets"
+            cp -r src/assets/* "$flavor/app/src/main/assets/"
+            python3 - << 'PY' "$flavor/app/src/main/res/drawable/banner.png"
+            import struct, zlib, sys
+            def png(w,h,r,g,b):
+                raw = b"".join(b"\x00" + bytes([r,g,b])*w for _ in range(h))
+                def chunk(t,d): return struct.pack("!I",len(d))+t+d+struct.pack("!I",zlib.crc32(t+d)&0xffffffff)
+                return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack("!IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")
+            open(sys.argv[1],"wb").write(png(320,180,14,116,144))
+            PY
+            cat << 'EOF' > "$flavor/settings.gradle"
+            pluginManagement { repositories { google(); mavenCentral() } }
+            dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+            rootProject.name = "MeriTV"
+            include ':app'
+            EOF
+            cat << EOF > "$flavor/app/build.gradle"
+            plugins { id 'com.android.application' }
+            android {
+              namespace 'com.meritv.$flavor'
+              compileSdk 34
+              defaultConfig { applicationId 'com.meritv.$flavor'; minSdk 23; targetSdk 34; versionCode 4; versionName '4.0' }
+              buildTypes { debug { signingConfig signingConfigs.debug } }
+            }
+            EOF
+            cat << EOF > "$flavor/app/src/main/AndroidManifest.xml"
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="MeriTV ${flavor^^}" android:banner="@drawable/banner" android:usesCleartextTraffic="true">
+                <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+                  <intent-filter>
+                    <action android:name="android.intent.action.MAIN"/>
+                    <category android:name="android.intent.category.LAUNCHER"/>
+                    <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                  </intent-filter>
+                </activity>
+              </application>
+            </manifest>
+            EOF
+            cat << EOF > "$flavor/app/src/main/java/com/meritv/$flavor/MainActivity.java"
+            package com.meritv.$flavor;
+            import android.app.Activity;
+            import android.os.Bundle;
+            import android.webkit.JavascriptInterface;
+            import android.webkit.WebSettings;
+            import android.webkit.WebView;
+            import android.webkit.WebViewClient;
+            public class MainActivity extends Activity {
+              public class Bridge {
+                @JavascriptInterface public void exitApp() { runOnUiThread(() -> finishAffinity()); }
+              }
+              @Override protected void onCreate(Bundle b) {
+                super.onCreate(b);
+                WebView w = new WebView(this);
+                WebSettings s = w.getSettings();
+                s.setJavaScriptEnabled(true);
+                s.setDomStorageEnabled(true);
+                s.setMediaPlaybackRequiresUserGesture(false);
+                w.addJavascriptInterface(new Bridge(), "AndroidBridge");
+                w.setWebViewClient(new WebViewClient());
+                w.loadUrl("file:///android_asset/index.html");
+                setContentView(w);
+              }
+            }
+            EOF
+            gradle -p "$flavor" wrapper --gradle-version 8.7
+            (cd "$flavor" && ./gradlew assembleDebug --no-daemon)
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeriTV-Android-APKs
+          path: |
+            mobile/app/build/outputs/apk/debug/*.apk
+            tv/app/build/outputs/apk/debug/*.apk
+
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Scaffold assets and build EXE
+        run: |
+          New-Item -ItemType Directory -Force -Path assets,desktop | Out-Null
+          @'
+          import webview, threading, http.server, socketserver, os, sys
+          class Api:
+              def __init__(self, win): self.win = win
+              def exit_app(self): self.win.destroy()
+          base = getattr(sys, "_MEIPASS", os.path.abspath("."))
+          os.chdir(os.path.join(base, "assets"))
+          httpd = socketserver.TCPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+          port = httpd.server_address[1]
+          threading.Thread(target=httpd.serve_forever, daemon=True).start()
+          win = webview.create_window("MeriTV Desktop", f"http://127.0.0.1:{port}/index.html", width=1280, height=720)
+          win.expose(lambda: win.destroy())
+          webview.start()
+          '@ | Set-Content desktop/player.py
+          python -m pip install --upgrade pip pyinstaller pywebview
+          pyinstaller --noconsole --onefile --name MeriTV-Desktop --add-data "assets;assets" desktop/player.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeriTV-Windows-EXE
+          path: dist/MeriTV-Desktop.exe
